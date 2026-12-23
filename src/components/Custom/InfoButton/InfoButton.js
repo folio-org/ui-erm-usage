@@ -35,6 +35,8 @@ function InfoButton({
     mutationKey: ['custom-reports', customReport.id],
     api: API_CUSTOM_REPORTS,
     id: customReport.id,
+    // onReloadStatistics reloads the reports, autoRefresh would load them twice
+    autoRefresh: false,
   });
 
   const { mutateAsync: deleteReport } = useDeleteReport({
@@ -55,19 +57,14 @@ function InfoButton({
     },
   });
 
-  const doDeleteReport = () => deleteReport();
+  // errors are shown by useOkapiKyMutation
+  const ignoreError = () => {};
 
-  const doDeleteWithFile = () => {
-    return deleteFile()
-      .then(doDeleteReport)
-      .catch((err) => {
-        const fileError = err.response?.status >= 400
-          ? new Error(`Error ${err.response.status} deleting file: Fetch file failed`)
-          : err;
+  const doDeleteReport = () => deleteReport().catch(ignoreError);
 
-        throw new Error('Error while deleting custom report. ' + fileError.message);
-      });
-  };
+  const doDeleteWithFile = () => deleteFile()
+    .then(doDeleteReport)
+    .catch(ignoreError);
 
   const doDelete = () => {
     if (!isNil(customReport.fileId)) {

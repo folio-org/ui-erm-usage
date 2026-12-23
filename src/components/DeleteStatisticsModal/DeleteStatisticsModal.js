@@ -48,6 +48,7 @@ function DeleteStatisticsModal({
   const { useCreate } = useOkapiKyMutation({
     mutationKey: KEY_COUNTER_REPORTS,
     api: API_COUNTER_REPORTS_DELETE,
+    errorHandling: false,
   });
   // the bulk delete endpoint is a POST, so useCreate is used here
   const { mutateAsync: deleteReports } = useCreate({

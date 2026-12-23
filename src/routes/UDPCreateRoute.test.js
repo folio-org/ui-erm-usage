@@ -2,29 +2,23 @@ import { FORM_ERROR } from 'final-form';
 
 import { waitFor } from '@folio/jest-config-stripes/testing-library/react';
 import {
-  useOkapiKyMutation,
-  useOkapiKyQuery,
-} from '@folio/stripes-leipzig-components';
-import { CalloutContext } from '@folio/stripes/core';
+  CalloutContext,
+  useOkapiKy,
+} from '@folio/stripes/core';
 
 import harvesterImpls from '../../test/fixtures/harvesterImpls';
 import renderWithIntl from '../../test/jest/helpers';
 import UDPForm from '../components/views/UDPForm';
+import {
+  API_HARVESTER_IMPL,
+  API_UDPS,
+} from '../util/constants';
 import UDPCreateRoute from './UDPCreateRoute';
-
-jest.mock('@folio/stripes-leipzig-components', () => ({
-  useOkapiKyMutation: jest.fn(),
-  useOkapiKyQuery: jest.fn(),
-}));
 
 jest.mock('../components/views/UDPForm', () => jest.fn(() => null));
 
 const history = { push: jest.fn() };
 const location = { search: '?sort=label' };
-const mutateAsync = jest.fn();
-
-let createOptions;
-
 const sendCallout = jest.fn();
 
 const renderUDPCreateRoute = () => renderWithIntl(
@@ -36,50 +30,60 @@ const renderUDPCreateRoute = () => renderWithIntl(
   </CalloutContext.Provider>
 );
 
+const getFormProps = async () => {
+  await waitFor(() => {
+    expect(UDPForm).toHaveBeenCalled();
+  });
+
+  return UDPForm.mock.calls[UDPForm.mock.calls.length - 1][0];
+};
+
 describe('UDPCreateRoute', () => {
+  let ky;
+
+  const mockGetHarvesterImpls = (json) => {
+    ky.get.mockImplementation((url) => {
+      if (url !== API_HARVESTER_IMPL) throw new Error(`Unexpected GET URL: ${url}`);
+
+      return { json };
+    });
+  };
+
   beforeEach(() => {
     jest.clearAllMocks();
-    createOptions = undefined;
 
-    useOkapiKyQuery.mockReturnValue({
-      data: harvesterImpls[0],
-      isLoading: false,
-    });
+    ky = {
+      get: jest.fn(),
+      post: jest.fn(),
+    };
 
-    useOkapiKyMutation.mockReturnValue({
-      useCreate: (options) => {
-        createOptions = options;
+    useOkapiKy.mockReturnValue(ky);
 
-        return { mutateAsync };
+    mockGetHarvesterImpls(jest.fn().mockResolvedValue(harvesterImpls[0]));
+  });
+
+  it('sets initial values from the default harvester implementation', async () => {
+    renderUDPCreateRoute();
+
+    const { data, initialValues } = await getFormProps();
+
+    expect(data).toEqual({ harvesterImpls });
+    expect(initialValues).toEqual({
+      status: 'active',
+      harvestingConfig: {
+        harvestingStatus: 'active',
+        reportRelease: '5.1',
+        sushiConfig: {
+          serviceType: 'cs51',
+        },
       },
     });
   });
 
-  it('sets initial values from the default harvester implementation', () => {
+  it('navigates to the UDP list when the form is closed', async () => {
     renderUDPCreateRoute();
 
-    expect(UDPForm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: { harvesterImpls },
-        initialValues: {
-          status: 'active',
-          harvestingConfig: {
-            harvestingStatus: 'active',
-            reportRelease: '5.1',
-            sushiConfig: {
-              serviceType: 'cs51',
-            },
-          },
-        },
-      }),
-      expect.anything()
-    );
-  });
-
-  it('navigates to the UDP list when the form is closed', () => {
-    renderUDPCreateRoute();
-
-    const { handlers } = UDPForm.mock.calls[0][0];
+    const { handlers } = await getFormProps();
 
     handlers.onClose();
 
@@ -87,36 +91,31 @@ describe('UDPCreateRoute', () => {
   });
 
   it('navigates to the created UDP after successful creation', async () => {
+    const values = { label: 'Provider' };
+
+    ky.post.mockResolvedValue(new Response(JSON.stringify({ ...values, id: 'created-udp-id' })));
+
     renderUDPCreateRoute();
 
-    const values = { label: 'Provider' };
-    const createdUdp = { id: 'created-udp-id' };
-    const { onSubmit } = UDPForm.mock.calls[0][0];
+    const { onSubmit } = await getFormProps();
 
-    await onSubmit(values);
+    expect(await onSubmit(values)).toBeUndefined();
 
-    expect(mutateAsync).toHaveBeenCalledWith(values);
-
-    createOptions.onSuccess(createdUdp);
-
-    expect(history.push).toHaveBeenCalledWith(
-      '/eusage/view/created-udp-id?sort=label'
-    );
+    expect(ky.post).toHaveBeenCalledWith(API_UDPS, { json: values });
+    expect(history.push).toHaveBeenCalledWith('/eusage/view/created-udp-id?sort=label');
+    expect(sendCallout).not.toHaveBeenCalled();
   });
 
   it('shows an error when creating a UDP fails', async () => {
     const error = new Error('Create failed');
 
-    mutateAsync.mockRejectedValueOnce(error);
+    ky.post.mockRejectedValue(error);
 
     renderUDPCreateRoute();
 
-    const values = { label: 'Provider' };
-    const { onSubmit } = UDPForm.mock.calls[0][0];
+    const { onSubmit } = await getFormProps();
 
-    const result = await onSubmit(values);
-
-    expect(result).toEqual({
+    expect(await onSubmit({ label: 'Provider' })).toEqual({
       [FORM_ERROR]: error.message,
     });
 
@@ -133,11 +132,7 @@ describe('UDPCreateRoute', () => {
   it('shows an error when loading harvester implementations fails', async () => {
     const error = new Error('Loading harvester implementations failed');
 
-    useOkapiKyQuery.mockReset().mockReturnValue({
-      data: undefined,
-      error,
-      isLoading: false,
-    });
+    mockGetHarvesterImpls(jest.fn().mockRejectedValue(error));
 
     renderUDPCreateRoute();
 
@@ -148,6 +143,10 @@ describe('UDPCreateRoute', () => {
       }));
     });
 
-    expect(UDPForm).toHaveBeenCalled();
+    expect(sendCallout).toHaveBeenCalledTimes(1);
+
+    const { data } = await getFormProps();
+
+    expect(data).toEqual({ harvesterImpls: [] });
   });
 });

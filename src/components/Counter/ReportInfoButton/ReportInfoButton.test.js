@@ -5,10 +5,12 @@ import {
 
 import {
   screen,
+  waitFor,
   within,
 } from '@folio/jest-config-stripes/testing-library/react';
 import userEvent from '@folio/jest-config-stripes/testing-library/user-event';
 import {
+  CalloutContext,
   StripesContext,
   useOkapiKy,
   useStripes,
@@ -106,10 +108,14 @@ const withApiExceptions = (codes, failedReason = 'Report not valid') => ({
   providerId: '653afd8c-239f-406c-b765-489774b6ec26',
 });
 
+const sendCallout = jest.fn();
+
 const renderReportInfoButton = (stripes, report, handlers, client, udpLabel = 'American Chemical Society') => {
   const component = (
     <StripesContext.Provider value={stripes}>
-      <ReportInfoButton handlers={handlers} report={report} udpLabel={udpLabel} />
+      <CalloutContext.Provider value={{ sendCallout }}>
+        <ReportInfoButton handlers={handlers} report={report} udpLabel={udpLabel} />
+      </CalloutContext.Provider>
     </StripesContext.Provider>
   );
 
@@ -125,6 +131,7 @@ describe('ReportInfoButton', () => {
   let queryClient;
 
   beforeEach(() => {
+    jest.clearAllMocks();
     stripes = useStripes();
     queryClient = new QueryClient();
   });
@@ -240,5 +247,33 @@ describe('ReportInfoButton', () => {
       {}
     );
     expect(onReloadStatistics).toHaveBeenCalledTimes(1);
+    expect(sendCallout).not.toHaveBeenCalled();
+  });
+
+  it('shows an error and does not reload statistics if deleting a report fails', async () => {
+    stripes.hasPerm = () => true;
+
+    const error = new Error('Delete failed');
+    const onReloadStatistics = jest.fn();
+    const ky = {
+      delete: jest.fn().mockRejectedValue(error),
+    };
+
+    useOkapiKy.mockReturnValue(ky);
+
+    renderReportInfoButton(stripes, reportDefault, { onReloadStatistics }, queryClient);
+
+    await userEvent.click(screen.getByRole('button', { name: /open report info/i }));
+    await userEvent.click(document.getElementById('delete-report-button'));
+    await userEvent.click(screen.getByRole('button', { name: 'Yes' }));
+
+    await waitFor(() => {
+      expect(sendCallout).toHaveBeenCalledWith(expect.objectContaining({
+        type: 'error',
+        message: expect.stringContaining(error.message),
+      }));
+    });
+
+    expect(onReloadStatistics).not.toHaveBeenCalled();
   });
 });

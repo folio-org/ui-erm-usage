@@ -4,9 +4,13 @@ import {
 } from 'react-query';
 import { MemoryRouter } from 'react-router-dom';
 
-import { screen } from '@folio/jest-config-stripes/testing-library/react';
+import {
+  screen,
+  waitFor,
+} from '@folio/jest-config-stripes/testing-library/react';
 import userEvent from '@folio/jest-config-stripes/testing-library/user-event';
 import {
+  CalloutContext,
   StripesContext,
   useOkapiKy,
   useStripes,
@@ -35,6 +39,7 @@ const customReport = {
 const udpLabel = 'American Chemical Society';
 const doDownloadFile = jest.fn();
 const onReloadStatistics = jest.fn();
+const sendCallout = jest.fn();
 
 const handlers = {
   doDownloadFile,
@@ -46,19 +51,34 @@ describe('InfoButton', () => {
   let ky;
   let queryClient;
 
-  const renderInfoButton = () => renderWithIntl(
+  const renderInfoButton = (report = customReport) => renderWithIntl(
     <StripesContext.Provider value={stripes}>
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter>
-          <InfoButton
-            customReport={customReport}
-            handlers={handlers}
-            udpLabel={udpLabel}
-          />
-        </MemoryRouter>
-      </QueryClientProvider>
+      <CalloutContext.Provider value={{ sendCallout }}>
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter>
+            <InfoButton
+              customReport={report}
+              handlers={handlers}
+              udpLabel={udpLabel}
+            />
+          </MemoryRouter>
+        </QueryClientProvider>
+      </CalloutContext.Provider>
     </StripesContext.Provider>
   );
+
+  const confirmDelete = async () => {
+    await userEvent.click(screen.getByRole('button', { name: /report 2020 - foo/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Icon Delete custom report' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Yes' }));
+  };
+
+  const expectErrorCallout = (error) => waitFor(() => {
+    expect(sendCallout).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'error',
+      message: expect.stringContaining(error.message),
+    }));
+  });
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -126,25 +146,9 @@ describe('InfoButton', () => {
   test('deletes a custom report without a file', async () => {
     stripes.hasPerm = () => true;
 
-    renderWithIntl(
-      <StripesContext.Provider value={stripes}>
-        <QueryClientProvider client={queryClient}>
-          <MemoryRouter>
-            <InfoButton
-              customReport={{ ...customReport, fileId: null }}
-              handlers={handlers}
-              udpLabel={udpLabel}
-            />
-          </MemoryRouter>
-        </QueryClientProvider>
-      </StripesContext.Provider>
-    );
+    renderInfoButton({ ...customReport, fileId: null });
 
-    await userEvent.click(screen.getByRole('button', { name: /report 2020 - foo/ }));
-
-    await userEvent.click(screen.getByRole('button', { name: 'Icon Delete custom report' }));
-
-    await userEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    await confirmDelete();
 
     expect(ky.delete).toHaveBeenCalledTimes(1);
     expect(ky.delete).toHaveBeenCalledWith(
@@ -152,5 +156,41 @@ describe('InfoButton', () => {
       {}
     );
     expect(onReloadStatistics).toHaveBeenCalledTimes(1);
+  });
+
+  test('shows an error and keeps the report if deleting its file fails', async () => {
+    stripes.hasPerm = () => true;
+
+    const error = new Error('Deleting the file failed');
+
+    ky.delete.mockRejectedValue(error);
+
+    renderInfoButton();
+
+    await confirmDelete();
+
+    await expectErrorCallout(error);
+
+    expect(sendCallout).toHaveBeenCalledTimes(1);
+    expect(ky.delete).toHaveBeenCalledTimes(1);
+    expect(ky.delete).toHaveBeenCalledWith(`${API_FILES}/${customReport.fileId}`, expect.anything());
+    expect(onReloadStatistics).not.toHaveBeenCalled();
+  });
+
+  test('shows an error if deleting the report fails', async () => {
+    stripes.hasPerm = () => true;
+
+    const error = new Error('Deleting the report failed');
+
+    ky.delete.mockRejectedValue(error);
+
+    renderInfoButton({ ...customReport, fileId: null });
+
+    await confirmDelete();
+
+    await expectErrorCallout(error);
+
+    expect(sendCallout).toHaveBeenCalledTimes(1);
+    expect(onReloadStatistics).not.toHaveBeenCalled();
   });
 });

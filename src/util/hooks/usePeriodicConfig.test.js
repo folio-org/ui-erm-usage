@@ -10,17 +10,20 @@ import {
   waitFor,
 } from '@folio/jest-config-stripes/testing-library/react';
 import userEvent from '@folio/jest-config-stripes/testing-library/user-event';
-import { useOkapiKy } from '@folio/stripes/core';
+import { buildOkapiKyKey } from '@folio/stripes-leipzig-components';
+import {
+  CalloutContext,
+  ModuleHierarchyProvider,
+  useOkapiKy,
+} from '@folio/stripes/core';
 
 import periodicConfig from '../../../test/fixtures/periodicConfig';
 import Intl from '../../../test/jest/__mock__/intl.mock';
-import {
-  API_HARVESTER_PERIODIC,
-  KEY_HARVESTER_PERIODIC,
-} from '../constants';
+import { API_HARVESTER_PERIODIC } from '../constants';
 import usePeriodicConfig from './usePeriodicConfig';
 
-const queryKey = [KEY_HARVESTER_PERIODIC];
+const queryKey = buildOkapiKyKey({ namespace: '@folio/erm-usage', api: API_HARVESTER_PERIODIC, params: {} });
+const sendCallout = jest.fn();
 
 const httpError = (status, statusText) => Object.assign(new Error(statusText), {
   response: { status, statusText },
@@ -46,9 +49,13 @@ describe('usePeriodicConfig', () => {
   const createWrapper = () => {
     const wrapper = ({ children }) => (
       <Intl>
-        <QueryClientProvider client={queryClient}>
-          {children}
-        </QueryClientProvider>
+        <CalloutContext.Provider value={{ sendCallout }}>
+          <QueryClientProvider client={queryClient}>
+            <ModuleHierarchyProvider module="@folio/erm-usage">
+              {children}
+            </ModuleHierarchyProvider>
+          </QueryClientProvider>
+        </CalloutContext.Provider>
       </Intl>
     );
 
@@ -86,9 +93,13 @@ describe('usePeriodicConfig', () => {
   const renderPeriodicConfigTest = (onError = jest.fn()) => {
     render(
       <Intl>
-        <QueryClientProvider client={queryClient}>
-          <PeriodicConfigTest onError={onError} />
-        </QueryClientProvider>
+        <CalloutContext.Provider value={{ sendCallout }}>
+          <QueryClientProvider client={queryClient}>
+            <ModuleHierarchyProvider module="@folio/erm-usage">
+              <PeriodicConfigTest onError={onError} />
+            </ModuleHierarchyProvider>
+          </QueryClientProvider>
+        </CalloutContext.Provider>
       </Intl>
     );
 
@@ -175,6 +186,8 @@ describe('usePeriodicConfig', () => {
       });
 
       expect(result.current.config).toEqual({});
+      // the settings page shows the error itself
+      expect(sendCallout).not.toHaveBeenCalled();
     });
 
     it('should pass network errors through', async () => {
@@ -248,6 +261,7 @@ describe('usePeriodicConfig', () => {
       expect(screen.getByTestId('config')).toHaveTextContent(
         JSON.stringify(periodicConfig)
       );
+      expect(sendCallout).not.toHaveBeenCalled();
     });
 
     it('should pass network errors through', async () => {
