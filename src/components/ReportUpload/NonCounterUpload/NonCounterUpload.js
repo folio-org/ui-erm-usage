@@ -19,6 +19,9 @@ function NonCounterUpload({
   const { useCreate } = useOkapiKyMutation({
     mutationKey: KEY_CUSTOM_REPORTS,
     api: API_CUSTOM_REPORTS,
+    errorHandling: false,
+    // onSuccess reloads the reports, autoRefresh would load them twice
+    autoRefresh: false,
   });
   const { mutateAsync: createCustomReport } = useCreate();
 

@@ -4,7 +4,10 @@ import {
 } from 'react-query';
 import { MemoryRouter } from 'react-router-dom';
 
-import { screen } from '@folio/jest-config-stripes/testing-library/react';
+import {
+  screen,
+  waitFor,
+} from '@folio/jest-config-stripes/testing-library/react';
 import userEvent from '@folio/jest-config-stripes/testing-library/user-event';
 import {
   CalloutContext,
@@ -19,7 +22,6 @@ import renderWithIntl from '../../test/jest/helpers';
 import {
   API_HARVESTER_IMPL,
   API_UDPS,
-  KEY_UDPS,
 } from '../util/constants';
 import UDPEditRoute from './UDPEditRoute';
 
@@ -87,7 +89,9 @@ describe('UDPEditRoute', () => {
 
     stripes = useStripes();
     udpRecord = udpData;
-    sharedQueryClient = new QueryClient();
+    sharedQueryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     renderUDPEditRoute = createRenderUDPEditRoute(sharedQueryClient);
 
     ky = {
@@ -102,14 +106,8 @@ describe('UDPEditRoute', () => {
     mockGet();
   });
 
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
-  test('saves the UDP, invalidates its query and navigates to its view', async () => {
+  test('saves the UDP and navigates to its view', async () => {
     renderUDPEditRoute(stripes);
-
-    const invalidateQueries = jest.spyOn(sharedQueryClient, 'invalidateQueries');
 
     await userEvent.type(
       await screen.findByRole('textbox', { name: /provider name/i }), ' edited'
@@ -118,11 +116,6 @@ describe('UDPEditRoute', () => {
     await userEvent.click(screen.getByRole('button', { name: /Save & close/ }));
 
     expect(ky.put).toHaveBeenCalledWith(`${API_UDPS}/${udp.id}`, expect.objectContaining({ json: expect.any(Object) }));
-
-    expect(invalidateQueries).toHaveBeenCalledWith([
-      KEY_UDPS,
-      udp.id,
-    ]);
 
     expect(history.push).toHaveBeenCalledWith(`/eusage/view/${udp.id}?sort=label`);
   });
@@ -151,6 +144,7 @@ describe('UDPEditRoute', () => {
       screen.getByRole('button', { name: /Save & close/ })
     );
 
+    expect(sendCallout).toHaveBeenCalledTimes(1);
     expect(sendCallout).toHaveBeenCalledWith(expect.objectContaining({
       type: 'error',
       message: expect.stringContaining(error.message),
@@ -161,6 +155,57 @@ describe('UDPEditRoute', () => {
     expect(history.push).not.toHaveBeenCalled();
   });
 
+  test('shows the message of the backend when updating the UDP fails', async () => {
+    const error = Object.assign(new Error('Request failed with status code 422 Unprocessable Entity'), {
+      response: new Response(
+        JSON.stringify({ errors: [{ message: 'Provider name already exists' }] }),
+        { status: 422, headers: { 'Content-Type': 'application/json' } }
+      ),
+    });
+
+    ky.put.mockRejectedValueOnce(error);
+
+    renderUDPEditRoute(stripes);
+
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: /provider name/i }), ' edited'
+    );
+
+    await userEvent.click(
+      screen.getByRole('button', { name: /Save & close/ })
+    );
+
+    await waitFor(() => {
+      expect(sendCallout).toHaveBeenCalledWith(expect.objectContaining({
+        type: 'error',
+        message: 'Error: Provider name already exists',
+      }));
+    });
+  });
+
+  test('shows an error when loading the UDP fails', async () => {
+    const error = new Error('Loading the UDP failed');
+
+    ky.get.mockImplementation((url) => ({
+      json: url === API_HARVESTER_IMPL
+        ? jest.fn().mockResolvedValue(harvesterImpls[0])
+        : jest.fn().mockRejectedValue(error),
+    }));
+
+    renderUDPEditRoute(stripes);
+
+    await waitFor(() => {
+      expect(sendCallout).toHaveBeenCalledWith(expect.objectContaining({
+        type: 'error',
+        message: expect.stringContaining(error.message),
+      }));
+    });
+
+    expect(sendCallout).toHaveBeenCalledTimes(1);
+    // as before, the form is shown without the data of the UDP
+    expect(await screen.findByRole('textbox', { name: /provider name/i })).toHaveValue('');
+  });
+
   test('shows updated UDP data when edit is reopened after saving', async () => {
     const updatedUdp = {
       ...udpData,
@@ -168,8 +213,6 @@ describe('UDPEditRoute', () => {
     };
 
     const { unmount } = renderUDPEditRoute(stripes);
-
-    const invalidateQueries = jest.spyOn(sharedQueryClient, 'invalidateQueries');
 
     const providerName = await screen.findByRole(
       'textbox',
@@ -185,11 +228,6 @@ describe('UDPEditRoute', () => {
     await userEvent.click(screen.getByRole('button', { name: /Save & close/ }));
 
     expect(ky.put).toHaveBeenCalled();
-
-    expect(invalidateQueries).toHaveBeenCalledWith([
-      KEY_UDPS,
-      udp.id,
-    ]);
 
     expect(history.push).toHaveBeenCalledWith(`/eusage/view/${udp.id}?sort=label`);
 

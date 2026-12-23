@@ -46,6 +46,7 @@ const ReportInfoButton = ({
     onSuccess: () => {
       handlers?.onReloadStatistics?.();
     },
+    // the callout is shown by useOkapiKyMutation
     onError: (err) => {
       const failText = intl.formatMessage({ id: 'ui-erm-usage.report.upload.failed' });
       const infoText = failText + ' ' + err.message;

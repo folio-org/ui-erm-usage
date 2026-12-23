@@ -1,10 +1,6 @@
 import { FORM_ERROR } from 'final-form';
 import PropTypes from 'prop-types';
-import {
-  useContext,
-  useEffect,
-  useMemo,
-} from 'react';
+import { useMemo } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
@@ -13,19 +9,14 @@ import {
   useOkapiKyQuery,
 } from '@folio/stripes-leipzig-components';
 import { LoadingPane } from '@folio/stripes/components';
-import {
-  CalloutContext,
-  useStripes,
-} from '@folio/stripes/core';
+import { useStripes } from '@folio/stripes/core';
 
 import UDPForm from '../components/views/UDPForm';
 import {
   API_HARVESTER_IMPL,
   API_UDPS,
-  KEY_HARVESTER_IMPL,
   KEY_UDPS,
 } from '../util/constants';
-import showErrorInfo from '../util/showErrorInfo';
 import urls from '../util/urls';
 
 const UDPCreateRoute = ({
@@ -35,11 +26,11 @@ const UDPCreateRoute = ({
 }) => {
   const stripes = useStripes();
   const hasPerms = stripes.hasPerm('ui-erm-usage.udp.create');
-  const callout = useContext(CalloutContext);
   const { formatMessage } = useIntl();
 
   const handleSubmitError = (error) => ({
-    [FORM_ERROR]: showErrorInfo(error, { callout, formatMessage }),
+    // the callout is shown by useOkapiKyMutation
+    [FORM_ERROR]: error.message || formatMessage({ id: 'ui-erm-usage.general.error' }),
   });
 
   const handleClose = () => {
@@ -68,18 +59,11 @@ const UDPCreateRoute = ({
 
   const {
     data: harvesterImplsData,
-    error: harvesterImplsError,
     isLoading: isHarvesterImplsLoading,
   } = useOkapiKyQuery({
-    queryKey: [KEY_HARVESTER_IMPL],
     api: API_HARVESTER_IMPL,
+    errorHandling: hasPerms,
   });
-
-  useEffect(() => {
-    if (hasPerms && harvesterImplsError) {
-      showErrorInfo(harvesterImplsError, { callout, formatMessage });
-    }
-  }, [hasPerms, harvesterImplsError, callout, formatMessage]);
 
   const harvesterImpls = harvesterImplsData ? [harvesterImplsData] : [];
   const implList = harvesterImpls[0]?.implementations ?? [];

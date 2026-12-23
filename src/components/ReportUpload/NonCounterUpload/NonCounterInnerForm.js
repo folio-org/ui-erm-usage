@@ -53,6 +53,7 @@ function NonCounterUploadInnerForm({
     mutationKey: KEY_FILES,
     api: API_FILES,
     id: fileId,
+    errorHandling: false,
   });
   const { mutateAsync: uploadFile } = useCreate({
     kyOptions: (file) => ({

@@ -4,19 +4,14 @@ import {
   isEmpty,
 } from 'lodash';
 import PropTypes from 'prop-types';
-import {
-  useContext,
-  useEffect,
-  useState,
-} from 'react';
-import { useIntl } from 'react-intl';
 import { useQueryClient } from 'react-query';
 
 import {
+  buildOkapiKyKey,
   useOkapiKyMutation,
   useOkapiKyQuery,
 } from '@folio/stripes-leipzig-components';
-import { CalloutContext } from '@folio/stripes/core';
+import { useNamespace } from '@folio/stripes/core';
 
 import UDPView from '../components/views/UDP';
 import {
@@ -26,16 +21,10 @@ import {
   API_HARVESTER_JOBS,
   API_SETTINGS_ENTRIES,
   API_UDPS,
-  KEY_COUNTER_REPORTS,
-  KEY_CUSTOM_REPORTS,
-  KEY_HARVESTER_IMPL,
-  KEY_HARVESTER_JOBS,
-  KEY_SETTINGS,
   KEY_UDPS,
   MAX_FAILED_ATTEMPTS,
   MOD_SETTINGS,
 } from '../util/constants';
-import showErrorInfo from '../util/showErrorInfo';
 import urls from '../util/urls';
 import withReportHandlers from './components/withReportHandlers';
 
@@ -49,15 +38,12 @@ function UDPViewRoute({
   stripes,
 }) {
   const { id } = match.params;
-  const callout = useContext(CalloutContext);
-  const { formatMessage } = useIntl();
   const queryClient = useQueryClient();
-  const [statsReloadCount, setStatsReloadCount] = useState(0);
+  const [namespace] = useNamespace();
 
   const {
     data: tagSettingsData,
   } = useOkapiKyQuery({
-    queryKey: ['tagSettings', SCOPES.TAGS],
     api: API_SETTINGS_ENTRIES,
     params: {
       query: `(scope==${SCOPES.TAGS} and key==tags_enabled)`,
@@ -82,9 +68,7 @@ function UDPViewRoute({
   const {
     data: udpData,
     isLoading: isUdpLoading,
-    error: udpError,
   } = useOkapiKyQuery({
-    queryKey: [KEY_UDPS, id],
     id,
     api: API_UDPS,
   });
@@ -97,37 +81,35 @@ function UDPViewRoute({
 
   const { mutate: deleteUdp } = useDelete({
     onSuccess: () => {
-      queryClient.removeQueries([KEY_UDPS, id]);
+      // autoRefresh only removes inactive queries, but the UDP query is still active here
+      queryClient.removeQueries(buildOkapiKyKey({ namespace, api: API_UDPS, id }));
       refreshUdpList();
       history.push(`${urls.udps()}${location.search}`);
-    },
-    onError: (error) => {
-      showErrorInfo(error, { callout, formatMessage });
     },
   });
 
   const {
     data: harvesterImplsData,
   } = useOkapiKyQuery({
-    queryKey: [KEY_HARVESTER_IMPL],
     api: API_HARVESTER_IMPL,
+    // the view has never shown failed loads of the harvester data
+    errorHandling: false,
   });
 
   const {
     data: harvesterJobsData,
   } = useOkapiKyQuery({
-    queryKey: [KEY_HARVESTER_JOBS, id],
     api: API_HARVESTER_JOBS,
     params: {
       query: `(providerId==${id} and startedAt="") sortby finishedAt/sort.descending`,
       limit: '1',
     },
+    errorHandling: false,
   });
 
   const {
     data: settingsData,
   } = useOkapiKyQuery({
-    queryKey: [KEY_SETTINGS, SCOPES.EUSAGE, CONFIG_NAMES.HIDE_CREDENTIALS],
     api: API_SETTINGS_ENTRIES,
     params: {
       query: `(scope==${SCOPES.EUSAGE} and key==${CONFIG_NAMES.HIDE_CREDENTIALS})`,
@@ -138,7 +120,6 @@ function UDPViewRoute({
     data: counterReportsData,
     isLoading: isCounterReportsLoading,
   } = useOkapiKyQuery({
-    queryKey: [KEY_COUNTER_REPORTS, id, statsReloadCount],
     api: `${API_COUNTER_REPORTS_SORTED}/${id}`,
     params: {
       limit: '1000',
@@ -149,7 +130,6 @@ function UDPViewRoute({
     data: customReportsData,
     isLoading: isCustomReportsLoading,
   } = useOkapiKyQuery({
-    queryKey: [KEY_CUSTOM_REPORTS, id, statsReloadCount],
     api: API_CUSTOM_REPORTS,
     params: {
       query: `(providerId=${id})`,
@@ -160,18 +140,11 @@ function UDPViewRoute({
   const {
     data: failedAttemptsSettingsData,
   } = useOkapiKyQuery({
-    queryKey: [KEY_SETTINGS, SCOPES.HARVESTER, CONFIG_NAMES.MAX_FAILED_ATTEMPTS],
     api: API_SETTINGS_ENTRIES,
     params: {
       query: `(scope==${SCOPES.HARVESTER} and key==${CONFIG_NAMES.MAX_FAILED_ATTEMPTS})`,
     },
   });
-
-  useEffect(() => {
-    if (udpError) {
-      showErrorInfo(udpError, { callout, formatMessage });
-    }
-  }, [udpError, callout, formatMessage]);
 
   const handleClose = () => {
     history.push(`${urls.udps()}${location.search}`);
@@ -186,7 +159,7 @@ function UDPViewRoute({
   };
 
   const reloadUdp = () => {
-    return queryClient.invalidateQueries([KEY_UDPS, id]);
+    return queryClient.invalidateQueries(buildOkapiKyKey({ namespace, api: API_UDPS, id }));
   };
 
   const getLastHarvestingJob = () => {
@@ -236,11 +209,10 @@ function UDPViewRoute({
     return settings[0].value;
   };
 
+  // reset instead of invalidate, so the statistics show the loading state again
   const reloadStatistics = () => {
-    queryClient.removeQueries([KEY_COUNTER_REPORTS, id]);
-    queryClient.removeQueries([KEY_CUSTOM_REPORTS, id]);
-
-    setStatsReloadCount((c) => c + 1);
+    queryClient.resetQueries(buildOkapiKyKey({ namespace, api: `${API_COUNTER_REPORTS_SORTED}/${id}` }));
+    queryClient.resetQueries(buildOkapiKyKey({ namespace, api: API_CUSTOM_REPORTS }));
   };
 
   const selectedRecord = udpData ?? {};
@@ -283,7 +255,6 @@ function UDPViewRoute({
       isLoading={isLoading}
       isStatsLoading={isStatsLoading}
       location={location}
-      statsReloadCount={statsReloadCount}
       stripes={stripes}
       tagsEnabled={tagsEnabled}
     />
